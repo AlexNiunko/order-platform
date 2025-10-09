@@ -1,0 +1,203 @@
+version: '3.8'
+
+services:
+
+  api-gateway:
+    build:
+      context: ./api-gateway
+      dockerfile: Dockerfile
+    container_name: api-gateway
+    hostname: api-gateway
+    ports:
+      - "8080:8080"
+    expose:
+      - "8080"
+    depends_on:
+      auth-service:
+        condition: service_healthy
+    networks:
+      - order-platform-network
+
+  auth-service:
+    build:
+      context: ./auth-service
+      dockerfile: Dockerfile
+    container_name: auth-service
+    hostname: auth-service
+    ports:
+      - "8081:8081"
+    expose:
+      - "8081"
+    depends_on:
+      postgresql-order:
+        condition: service_healthy
+      kafka-broker:
+        condition: service_healthy
+    networks:
+      - order-platform-network
+
+  inventory-service:
+    build:
+      context: ./inventory-service
+      dockerfile: Dockerfile
+    container_name: inventory-service
+    hostname: inventory-service
+    ports:
+      - "4040:4040"
+    expose:
+      - "4040"
+    depends_on:
+      postgresql-order:
+        condition: service_healthy
+      kafka-broker:
+        condition: service_healthy
+    networks:
+      - order-platform-network
+
+  notification-service:
+    build:
+      context: ./notification-service
+      dockerfile: Dockerfile
+    container_name: notification-service
+    hostname: notification-service
+    ports:
+      - "7070:7070"
+    expose:
+      - "7070"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      kafka-broker:
+        condition: service_healthy
+    networks:
+      - order-platform-network
+
+  order-service:
+    build:
+      context: ./order-service
+      dockerfile: Dockerfile
+    container_name: order-service
+    hostname: order-service
+    ports:
+      - "6060:6060"
+    expose:
+      - "6060"
+    depends_on:
+      postgresql-order:
+        condition: service_healthy
+      kafka-broker:
+        condition: service_healthy
+    networks:
+      - order-platform-network
+
+  product-service:
+    build:
+      context: ./product-service
+      dockerfile: Dockerfile
+    container_name: product-service
+    hostname: product-service
+    ports:
+      - "4040:4040"
+    expose:
+      - "4040"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      kafka-broker:
+        condition: service_healthy
+    networks:
+      - order-platform-network
+
+  user-service:
+    build:
+      context: ./user-service
+      dockerfile: Dockerfile
+    container_name: user-service
+    hostname: user-service
+    ports:
+      - "3030:3030"
+    expose:
+      - "3030"
+    depends_on:
+      postgresql-order:
+        condition: service_healthy
+      kafka-broker:
+        condition: service_healthy
+    networks:
+      - order-platform-network
+
+  postgresql-order:
+    container_name: postgresql-order
+    hostname: postgresql-order
+    image: postgres:16.2
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+    ports:
+      - '5433:5434'
+    expose:
+      - "5434"
+    restart: unless-stopped
+    networks:
+      - order-platform-network
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U admin -d auth_db" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    volumes:
+        - postgres_data:/data/postgres  -
+
+  kafka-broker:
+    container_name: kafka-broker
+    image: docker.redpanda.com/redpandadata/redpanda:v23.2.12
+    command:
+      - redpanda start
+      - --smp 1
+      - --overprovisioned
+      - --kafka-addr PLAINTEXT://0.0.0.0:29092,OUTSIDE://0.0.0.0:9092
+      - --advertise-kafka-addr PLAINTEXT://redpanda:29092,OUTSIDE://localhost:9092
+      - --pandaproxy-addr PLAINTEXT://0.0.0.0:28082,OUTSIDE://0.0.0.0:8082
+      - --advertise-pandaproxy-addr PLAINTEXT://redpanda:28082,OUTSIDE://localhost:8082
+      - --schema-registry-addr PLAINTEXT://0.0.0.0:28081,OUTSIDE://0.0.0.0:8081
+    ports:
+      - "9092:9092"    # Kafka API для приложений
+      - "29092:29092"  # Kafka API для внутренней коммуникации
+      - "8081:8081"    # Schema Registry
+      - "8082:8082"    # HTTP Proxy
+    environment:
+      - REDPANDA_ENABLE_USAGE_STATS=false
+    healthcheck:
+      test: [ "CMD", "rpk", "cluster", "health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - order-platform-network
+
+  mongodb:
+    image: mongo:7.0  # или mongo:6.0, mongo:5.0
+    container_name: mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: admin123
+      MONGO_INITDB_DATABASE: order_platform
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+      - mongodb_config:/data/configdb
+      - ./mongo-init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - order-platform-network
+
+volumes:
+  mongodb_data:
+  mongodb_config:
+
+networks:
+  order-platform-network:
+    driver: bridge
+    name: order-platform-network
